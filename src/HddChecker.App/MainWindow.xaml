@@ -60,9 +60,18 @@
                     <TextBlock x:Name="EmptyMessage" Text="No hay datos de supervisión disponibles todavía."
                                Foreground="{StaticResource SecondaryText}" FontSize="16"
                                HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="DetailsScrollViewer"
+                                  VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="DetailsPanel" Visibility="Collapsed">
-                        <TextBlock x:Name="ModelText" FontSize="24" FontWeight="SemiBold" />
+                        <DockPanel LastChildFill="True">
+                            <Button x:Name="ResetTrackingButton" DockPanel.Dock="Right"
+                                    Content="Reiniciar seguimiento" Click="ResetTracking_Click"
+                                    Padding="12,7" Margin="18,0,0,0" VerticalAlignment="Center"
+                                    Background="#3F1D28" Foreground="#FCA5A5"
+                                    BorderBrush="#7F1D1D" BorderThickness="1" />
+                            <TextBlock x:Name="ModelText" FontSize="24" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
                         <TextBlock x:Name="IdentityText" Foreground="{StaticResource SecondaryText}" Margin="0,6,0,24" />
                         <UniformGrid Columns="2" Rows="4">
                             <StackPanel Margin="0,0,24,20"><TextBlock Text="ESTADO" Foreground="{StaticResource SecondaryText}" FontSize="11"/><TextBlock x:Name="HealthText" FontSize="18" Margin="0,5,0,0"/></StackPanel>
@@ -152,12 +161,57 @@
                                 <DataGridTextColumn Header="Estado" Binding="{Binding State}" Width="120" />
                             </DataGrid.Columns>
                         </DataGrid>
-                        <TextBlock Text="Historial de incidencias" FontSize="16" FontWeight="SemiBold"
+                        <TextBlock Text="Investigación de cambios" FontSize="16" FontWeight="SemiBold"
                                    Margin="0,24,0,4" />
                         <TextBlock x:Name="IncidentSummaryText" Foreground="{StaticResource SecondaryText}"
                                    Margin="0,0,0,10" />
+                        <Border x:Name="InvestigationCard" Visibility="Collapsed"
+                                Background="#111827" CornerRadius="8" Padding="18" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel LastChildFill="True">
+                                    <TextBlock x:Name="InvestigationStateText" DockPanel.Dock="Right"
+                                               Foreground="{StaticResource Accent}" FontWeight="SemiBold"
+                                               Margin="16,0,0,0" />
+                                    <TextBlock x:Name="InvestigationMetricText"
+                                               FontSize="18" FontWeight="SemiBold" />
+                                </DockPanel>
+                                <TextBlock x:Name="InvestigationDetectedText"
+                                           Foreground="{StaticResource SecondaryText}" Margin="0,4,0,16" />
+                                <UniformGrid Columns="3" Rows="2">
+                                    <StackPanel Margin="0,0,18,14">
+                                        <TextBlock Text="VALOR ANTERIOR" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationPreviousText" FontSize="17" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,18,14">
+                                        <TextBlock Text="VALOR ACTUAL" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationCurrentText" FontSize="17" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,0,14">
+                                        <TextBlock Text="CAMBIO" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationDeltaText" FontSize="17" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,18,0">
+                                        <TextBlock Text="CAMBIO ACUMULADO" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationTotalText" FontSize="15" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,18,0">
+                                        <TextBlock Text="DESDE EL CAMBIO ANTERIOR" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationElapsedText" FontSize="15" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="ESTABILIDAD" Foreground="{StaticResource SecondaryText}" FontSize="10" />
+                                        <TextBlock x:Name="InvestigationStabilityText" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </UniformGrid>
+                                <Separator Margin="0,16,0,12" Background="#374151" />
+                                <TextBlock Text="Recomendación" FontWeight="SemiBold" />
+                                <TextBlock x:Name="InvestigationRecommendationText"
+                                           Foreground="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                            </StackPanel>
+                        </Border>
                         <DataGrid x:Name="IncidentGrid" Height="190" AutoGenerateColumns="False"
                                   IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+                                  SelectionChanged="IncidentGrid_SelectionChanged"
                                   HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                                   Background="#111827" Foreground="{StaticResource PrimaryText}"
                                   BorderThickness="0" RowBackground="#111827" AlternatingRowBackground="#182235"
@@ -175,10 +229,12 @@
                                 </Style>
                             </DataGrid.Resources>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="Fecha" Binding="{Binding CreatedAt}" Width="145" />
-                                <DataGridTextColumn Header="Nivel" Binding="{Binding Severity}" Width="105" />
-                                <DataGridTextColumn Header="Incidencia" Binding="{Binding Message}" Width="*" />
-                                <DataGridTextColumn Header="Recomendación" Binding="{Binding Recommendation}" Width="1.2*" />
+                                <DataGridTextColumn Header="Fecha del cambio" Binding="{Binding ChangedAt}" Width="145" />
+                                <DataGridTextColumn Header="Indicador" Binding="{Binding Metric}" Width="1.2*" />
+                                <DataGridTextColumn Header="Antes" Binding="{Binding Previous}" Width="125" />
+                                <DataGridTextColumn Header="Ahora" Binding="{Binding Current}" Width="95" />
+                                <DataGridTextColumn Header="Cambio" Binding="{Binding Delta}" Width="85" />
+                                <DataGridTextColumn Header="Evolución posterior" Binding="{Binding Stability}" Width="1.7*" />
                             </DataGrid.Columns>
                         </DataGrid>
                     </StackPanel>

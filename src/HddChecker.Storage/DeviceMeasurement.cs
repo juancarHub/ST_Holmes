@@ -8,6 +8,12 @@ public sealed record DeviceMeasurement(
     long? PowerOnHours,
     int? TemperatureCelsius,
     int? RemainingLifePercent,
+    int? NvmeAvailableSparePercent,
+    long? NvmeUnsafeShutdowns,
+    long? NvmeErrorLogEntries,
     long? ReallocatedSectors,
     long? PendingSectors,
-    long? NvmeMediaErrors);
+    long? OfflineUncorrectableSectors,
+    long? ReportedUncorrectableErrors,
+    long? NvmeMediaErrors,
+    long? SataCrcErrors);

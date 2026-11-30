@@ -1,5 +1,5 @@
 #define AppName "ST_Holmes"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define Publisher "Juancar and Luna"
 #define ProjectUrl "https://github.com/juancarHub/ST_Holmes"
 

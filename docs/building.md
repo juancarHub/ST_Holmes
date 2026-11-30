@@ -62,7 +62,7 @@ If Inno Setup is not installed in a standard location:
   -InnoCompiler "C:\path\to\Inno Setup 7\ISCC.exe"
 ```
 
-The result is `artifacts\installer\ST_Holmes-Setup-1.0.0.exe`. It is
+The result is `artifacts\installer\ST_Holmes-Setup-1.1.0.exe`. It is
 self-contained, includes the .NET runtime, redistributes the pinned
 smartmontools files with their GPL license, and installs the standalone manual
 with a Start menu shortcut. The entire `artifacts` directory is ignored by Git.
@@ -74,7 +74,7 @@ and compiles `installer/ST_Holmes.iss`.
 ## Verify the release candidate
 
 ```powershell
-Get-FileHash .\artifacts\installer\ST_Holmes-Setup-1.0.0.exe -Algorithm SHA256
+Get-FileHash .\artifacts\installer\ST_Holmes-Setup-1.1.0.exe -Algorithm SHA256
 ```
 
 On a 64-bit Windows test installation, confirm:
@@ -95,4 +95,5 @@ release so users can verify the download.
 Do not commit generated installers. Commit the source, installer definition,
 dependency manifest and distributable PDF manual. Create a version tag such as
 `v1.0.0`, create a GitHub Release from it, attach the installer and PDF manual,
-and publish the installer SHA-256 plus the unsigned-build notice.
+and publish the installer SHA-256 plus the unsigned-build notice. Keep the tag
+and `AppVersion` in `installer/ST_Holmes.iss` identical.

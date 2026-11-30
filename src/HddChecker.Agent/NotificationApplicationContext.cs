@@ -83,7 +83,9 @@ internal sealed class NotificationApplicationContext : ApplicationContext
             var index = new CaptureIndex(databasePath);
             var statuses = await index.GetStatusesAsync();
             currentSeverity = statuses
-                .Select(status => status.SmartPassed is false
+                .Select(status => status.MonitoringState.Equals("Missing", StringComparison.OrdinalIgnoreCase)
+                    ? FindingSeverity.Warning
+                    : status.SmartPassed is false
                     ? FindingSeverity.Critical
                     : status.HighestFindingSeverity)
                 .Where(severity => severity is not null)
@@ -91,6 +93,12 @@ internal sealed class NotificationApplicationContext : ApplicationContext
                 .Max();
             UpdateStatusIcon(currentSeverity);
             var pending = await index.GetPendingNotificationsAsync(100);
+            foreach (var delivered in pending.Where(candidate =>
+                         deliveredNotifications.Contains(candidate.EventKey)))
+            {
+                await index.MarkNotificationDeliveredAsync(delivered.EventKey);
+            }
+
             var notification = pending.FirstOrDefault(candidate =>
                 !deliveredNotifications.Contains(candidate.EventKey));
             if (notification is null)
@@ -115,6 +123,7 @@ internal sealed class NotificationApplicationContext : ApplicationContext
                 notification.Severity,
                 false));
             await deliveredNotifications.AddAsync(notification.EventKey);
+            await index.MarkNotificationDeliveredAsync(notification.EventKey);
         }
         catch (Exception exception)
         {

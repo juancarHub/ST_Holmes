@@ -2,23 +2,27 @@ using HddChecker.Core.Acquisition;
 using HddChecker.Core.Smartctl;
 using HddChecker.Storage;
 
-var severity = args.FirstOrDefault()?.ToLowerInvariant() ?? "warning";
-if (severity is not ("attention" or "warning" or "critical"))
+var scenario = args.FirstOrDefault()?.ToLowerInvariant() ?? "warning";
+if (scenario is not ("attention" or "warning" or "critical" or "stable" or "resumed"))
 {
-    Console.Error.WriteLine("Uso: STHolmes.Simulator [attention|warning|critical]");
+    Console.Error.WriteLine("Uso: STHolmes.Simulator [attention|warning|critical|stable|resumed]");
     return 2;
 }
 
 var simulationRoot = Path.GetFullPath(Path.Combine(
     "artifacts",
-    $"simulation-{severity}-{DateTimeOffset.UtcNow:yyyyMMddTHHmmssZ}"));
+    $"simulation-{scenario}-{DateTimeOffset.UtcNow:yyyyMMddTHHmmssZ}"));
 var capturesRoot = Path.Combine(simulationRoot, "captures");
 var databasePath = Path.Combine(simulationRoot, "data", "st-holmes.db");
-var firstTimestamp = DateTimeOffset.UtcNow.AddDays(-1);
-var secondTimestamp = DateTimeOffset.UtcNow;
-
-await WriteCaptureAsync(capturesRoot, severity, firstTimestamp, isCurrent: false);
-await WriteCaptureAsync(capturesRoot, severity, secondTimestamp, isCurrent: true);
+var measurements = BuildScenario(scenario, DateTimeOffset.UtcNow);
+for (var measurementIndex = 0; measurementIndex < measurements.Count; measurementIndex++)
+{
+    await WriteCaptureAsync(
+        capturesRoot,
+        scenario,
+        measurements[measurementIndex],
+        measurementIndex);
+}
 var catalog = await CaptureCatalog.LoadAsync(capturesRoot);
 var index = new CaptureIndex(databasePath);
 await index.SynchronizeAsync(catalog);
@@ -27,7 +31,7 @@ var notifications = await index.GetNotificationHistoryAsync();
 
 Console.WriteLine("Simulación aislada preparada");
 Console.WriteLine("-----------------------------");
-Console.WriteLine($"Nivel: {severity}");
+Console.WriteLine($"Escenario: {scenario}");
 Console.WriteLine($"Carpeta: {simulationRoot}");
 Console.WriteLine($"Unidades: {catalog.Devices.Count}");
 Console.WriteLine($"Capturas: {catalog.Devices.Sum(device => device.Captures.Count)}");
@@ -40,38 +44,36 @@ return 0;
 
 static async Task WriteCaptureAsync(
     string capturesRoot,
-    string severity,
-    DateTimeOffset timestamp,
-    bool isCurrent)
+    string scenario,
+    SimulatedMeasurement measurement,
+    int index)
 {
-    var smartPassed = severity == "critical" && isCurrent ? "false" : "true";
-    var reallocated = severity == "attention" && isCurrent ? 1 : 0;
-    var pending = severity == "warning" && isCurrent ? 2 : 0;
+    var smartPassed = measurement.SmartPassed ? "true" : "false";
     var json = $$"""
     {
       "device": { "name": "/dev/simulated", "type": "ata", "protocol": "ATA" },
       "model_name": "HDD CHECKER SIMULATED TEST DEVICE",
-      "serial_number": "SIMULATION-{{severity.ToUpperInvariant()}}-001",
+      "serial_number": "SIMULATION-{{scenario.ToUpperInvariant()}}-001",
       "user_capacity": { "bytes": 500000000000 },
       "smart_status": { "passed": {{smartPassed}} },
-      "power_on_time": { "hours": {{(isCurrent ? 101 : 100)}} },
-      "temperature": { "current": {{(isCurrent ? 32 : 30)}} },
+      "power_on_time": { "hours": {{100 + index}} },
+      "temperature": { "current": {{30 + index}} },
       "ata_smart_attributes": {
         "table": [
           { "id": 5, "name": "Reallocated_Sector_Ct", "value": 100,
-            "worst": 100, "thresh": 10, "raw": { "value": {{reallocated}}, "string": "{{reallocated}}" } },
+            "worst": 100, "thresh": 10, "raw": { "value": {{measurement.Reallocated}}, "string": "{{measurement.Reallocated}}" } },
           { "id": 197, "name": "Current_Pending_Sector", "value": 100,
-            "worst": 100, "thresh": 0, "raw": { "value": {{pending}}, "string": "{{pending}}" } }
+            "worst": 100, "thresh": 0, "raw": { "value": {{measurement.Pending}}, "string": "{{measurement.Pending}}" } }
         ]
       }
     }
     """;
-    var exitCode = severity == "critical" && isCurrent ? 8 : 0;
+    var exitCode = measurement.SmartPassed ? 0 : 8;
     var command = new SmartctlCommandResult(
         "smartctl-simulator",
-        ["--simulation", severity],
-        timestamp,
-        timestamp.AddSeconds(1),
+        ["--simulation", scenario],
+        measurement.Timestamp,
+        measurement.Timestamp.AddSeconds(1),
         exitCode,
         json,
         string.Empty);
@@ -81,3 +83,43 @@ static async Task WriteCaptureAsync(
         SmartctlResultAssessment.FromExitCode(exitCode),
         SmartctlJsonParser.ParseSnapshot(json));
 }
+
+static IReadOnlyList<SimulatedMeasurement> BuildScenario(string scenario, DateTimeOffset now) => scenario switch
+{
+    "attention" =>
+    [
+        new(now.AddDays(-1), 0, 0, true),
+        new(now, 1, 0, true),
+    ],
+    "warning" =>
+    [
+        new(now.AddDays(-1), 0, 0, true),
+        new(now, 0, 2, true),
+    ],
+    "critical" =>
+    [
+        new(now.AddDays(-1), 0, 0, true),
+        new(now, 0, 0, false),
+    ],
+    "stable" =>
+    [
+        new(now.AddDays(-21), 0, 0, true),
+        new(now.AddDays(-14), 5, 0, true),
+        new(now.AddDays(-7), 5, 0, true),
+        new(now, 5, 0, true),
+    ],
+    "resumed" =>
+    [
+        new(now.AddDays(-28), 0, 0, true),
+        new(now.AddDays(-21), 5, 0, true),
+        new(now.AddDays(-7), 5, 0, true),
+        new(now, 8, 0, true),
+    ],
+    _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+};
+
+internal sealed record SimulatedMeasurement(
+    DateTimeOffset Timestamp,
+    long Reallocated,
+    long Pending,
+    bool SmartPassed);

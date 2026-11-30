@@ -48,4 +48,26 @@ public sealed class DeviceHealthAssessmentEvaluatorTests
         Assert.Equal("Problema crítico detectado", assessment.Diagnosis);
         Assert.Contains("sustitución inmediata", assessment.Recommendation);
     }
+
+    [Fact]
+    public void PersistentFindingDoesNotClaimThatARecentChangeOccurred()
+    {
+        var assessment = DeviceHealthAssessmentEvaluator.Evaluate(new DeviceHealthSignals(
+            true,
+            AcquisitionOutcome.Complete,
+            "ATA",
+            12,
+            30,
+            null,
+            null,
+            5,
+            0,
+            null,
+            FindingSeverity.Attention,
+            "La medición contiene sectores reasignados: 5."));
+
+        Assert.DoesNotContain("cambio reciente", assessment.Trajectory);
+        Assert.Contains("investigación de cambios", assessment.Trajectory);
+        Assert.Contains("permanece estable", assessment.Recommendation);
+    }
 }

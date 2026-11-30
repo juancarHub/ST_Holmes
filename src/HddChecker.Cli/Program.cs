@@ -66,6 +66,36 @@ try
         return 0;
     }
 
+    if (parsed.Command.Equals("investigate", StringComparison.OrdinalIgnoreCase))
+    {
+        if (string.IsNullOrWhiteSpace(parsed.Device))
+        {
+            Console.Error.WriteLine("investigate requiere un filtro de modelo o identidad.");
+            return 2;
+        }
+
+        var index = new CaptureIndex(parsed.DatabasePath);
+        if (!File.Exists(index.DatabasePath))
+        {
+            Console.Error.WriteLine("El índice SQLite no existe. Ejecuta primero: st-holmes index");
+            return 2;
+        }
+
+        var matches = await index.GetStatusesAsync(parsed.Device);
+        if (matches.Count != 1)
+        {
+            Console.Error.WriteLine(matches.Count == 0
+                ? $"No se encontró ninguna unidad para: {parsed.Device}"
+                : "El filtro coincide con varias unidades; usa un modelo o identidad más específico.");
+            return 2;
+        }
+
+        PrintIndicatorChanges(
+            matches[0],
+            await index.GetIndicatorChangesAsync(matches[0].IdentityKey));
+        return 0;
+    }
+
     if (parsed.Command.Equals("trend", StringComparison.OrdinalIgnoreCase))
     {
         if (string.IsNullOrWhiteSpace(parsed.Device))
@@ -609,6 +639,36 @@ static void PrintStatuses(IReadOnlyList<DeviceStatus> statuses, string databaseP
     }
 }
 
+static void PrintIndicatorChanges(
+    DeviceStatus status,
+    IReadOnlyList<IndicatorChange> changes)
+{
+    Console.WriteLine("Investigación de cambios");
+    Console.WriteLine("------------------------");
+    Console.WriteLine($"Unidad: {status.ModelName ?? "Modelo no disponible"}");
+    Console.WriteLine($"Identidad: {status.IdentityKey}");
+    Console.WriteLine($"Cambios documentados: {changes.Count}");
+    Console.WriteLine();
+    foreach (var change in changes)
+    {
+        var previous = change.PreviousValue?.ToString() ?? "primera observación";
+        var delta = change.Delta is long value ? $"{value:+#;-#;0}" : "—";
+        Console.WriteLine($"{change.ChangedAtUtc:O} · {change.Metric}");
+        Console.WriteLine($"  Antes: {previous}{change.Unit}");
+        Console.WriteLine($"  Ahora: {change.CurrentValue}{change.Unit}");
+        Console.WriteLine($"  Cambio: {delta}{change.Unit}");
+        Console.WriteLine(change.IsCurrent
+            ? $"  Estable: {change.StableMeasurements} mediciones durante {FormatDuration(change.StableDuration)}"
+            : $"  Duración antes del siguiente cambio: {FormatDuration(change.StableDuration)}");
+        Console.WriteLine();
+    }
+}
+
+static string FormatDuration(TimeSpan duration) =>
+    duration.TotalDays >= 1
+        ? $"{Math.Floor(duration.TotalDays):N0} días"
+        : $"{Math.Max(Math.Floor(duration.TotalHours), 0):N0} horas";
+
 static string FormatTemperature(int? value) => value is null ? "no disponible" : $"{value} °C";
 
 static string FormatOutcomeText(string value) => value switch
@@ -679,6 +739,7 @@ static void PrintHelp()
     Console.WriteLine("  st-holmes trend <modelo-o-identidad> [--captures <carpeta>]");
     Console.WriteLine("  st-holmes index [--captures <carpeta>] [--database <archivo.db>]");
     Console.WriteLine("  st-holmes status [filtro] [--database <archivo.db>]");
+    Console.WriteLine("  st-holmes investigate <modelo-o-identidad> [--database <archivo.db>]");
     Console.WriteLine("  st-holmes collect [--captures <carpeta>] [--database <archivo.db>]");
     Console.WriteLine();
     Console.WriteLine("Opciones de adquisición:");

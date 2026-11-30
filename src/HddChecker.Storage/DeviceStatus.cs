@@ -17,5 +17,9 @@ public sealed record DeviceStatus(
     long? ReallocatedSectors,
     long? PendingSectors,
     long? NvmeMediaErrors,
+    string MonitoringState,
+    DateTimeOffset? LastSeenUtc,
+    DateTimeOffset? LastAttemptUtc,
+    string? MonitoringError,
     FindingSeverity? HighestFindingSeverity,
     string? HighestFindingMessage);

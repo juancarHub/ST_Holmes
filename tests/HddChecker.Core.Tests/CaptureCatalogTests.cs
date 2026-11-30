@@ -35,15 +35,42 @@ public sealed class CaptureCatalogTests
         }
     }
 
+    [Fact]
+    public async Task ExternalUsbCapturesAreExcludedFromProductionCatalog()
+    {
+        var temporaryDirectory = Path.Combine(
+            Path.GetTempPath(),
+            $"hdd-checker-usb-catalog-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(temporaryDirectory);
+        try
+        {
+            await WriteCaptureAsync(
+                temporaryDirectory,
+                DateTimeOffset.Parse("2026-01-01T00:00:00Z"),
+                includeWwn: false,
+                deviceType: "usbprolific");
+
+            var catalog = await CaptureCatalog.LoadAsync(temporaryDirectory);
+
+            Assert.Empty(catalog.Devices);
+            Assert.Empty(catalog.Issues);
+        }
+        finally
+        {
+            Directory.Delete(temporaryDirectory, recursive: true);
+        }
+    }
+
     private static async Task WriteCaptureAsync(
         string capturesRoot,
         DateTimeOffset timestamp,
-        bool includeWwn)
+        bool includeWwn,
+        string deviceType = "ata")
     {
         var wwn = includeWwn ? "\"wwn\": \"5-000-test\"," : string.Empty;
         var json = $$"""
         {
-          "device": { "name": "/dev/test", "type": "ata", "protocol": "ATA" },
+          "device": { "name": "/dev/test", "type": "{{deviceType}}", "protocol": "ATA" },
           "model_name": "SYNTHETIC DEVICE",
           "serial_number": "SERIAL-A",
           {{wwn}}

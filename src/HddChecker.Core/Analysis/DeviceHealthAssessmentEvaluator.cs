@@ -29,7 +29,8 @@ public static class DeviceHealthAssessmentEvaluator
             1 => "Aún no evaluable: solo existe una medición.",
             _ when signals.HighestFindingSeverity is null =>
                 $"Disponible ({signals.CaptureCount} mediciones), sin cambios recientes relevantes.",
-            _ => $"Disponible ({signals.CaptureCount} mediciones), con un cambio reciente registrado."
+            _ => $"Disponible ({signals.CaptureCount} mediciones); existe un indicador relevante. " +
+                 "Consulta la investigación de cambios para saber cuándo apareció y si permanece estable."
         };
 
         var recommendation = severity switch
@@ -39,7 +40,8 @@ public static class DeviceHealthAssessmentEvaluator
             FindingSeverity.Warning =>
                 "Comprueba la copia de seguridad y revisa esta unidad lo antes posible.",
             FindingSeverity.Attention =>
-                "Mantén la supervisión y revisa si el indicador continúa aumentando.",
+                "Mantén la supervisión. Si el indicador permanece estable, conserva el seguimiento; " +
+                "si vuelve a aumentar, revisa la unidad y la copia de seguridad.",
             _ => "No es necesaria ninguna acción inmediata; continúa la supervisión periódica."
         };
 

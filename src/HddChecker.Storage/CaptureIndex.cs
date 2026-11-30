@@ -37,6 +37,12 @@ public sealed class CaptureIndex(string databasePath)
             await ReplaceFindingsAsync(connection, transaction, device, cancellationToken);
         }
 
+        await RemoveDevicesOutsideCatalogAsync(
+            connection,
+            transaction,
+            catalog.Devices.Select(device => device.Identity.Key).ToArray(),
+            cancellationToken);
+
         transaction.Commit();
         return new CaptureIndexSummary(
             catalog.Devices.Count,
@@ -54,7 +60,6 @@ public sealed class CaptureIndex(string databasePath)
         command.CommandText = """
         DELETE FROM findings;
         DELETE FROM captures;
-        DELETE FROM devices;
         """;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -67,6 +72,52 @@ public sealed class CaptureIndex(string databasePath)
         return (
             await ExecuteCountAsync(connection, "devices", cancellationToken),
             await ExecuteCountAsync(connection, "captures", cancellationToken));
+    }
+
+    public async Task<IReadOnlyList<string>> GetCaptureDirectoriesAsync(
+        string identityKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(identityKey);
+        await using var connection = CreateConnection(SqliteOpenMode.ReadOnly);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT directory_path
+            FROM captures
+            WHERE identity_key = $identity
+            ORDER BY captured_at_utc, capture_id;
+            """;
+        Add(command, "$identity", identityKey);
+        var directories = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            directories.Add(reader.GetString(0));
+        }
+
+        return directories;
+    }
+
+    public async Task ResetTrackingAsync(
+        string identityKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(identityKey);
+        await using var connection = CreateConnection(SqliteOpenMode.ReadWrite);
+        await connection.OpenAsync(cancellationToken);
+        await InitializeSchemaAsync(connection, cancellationToken);
+        using var transaction = connection.BeginTransaction();
+        foreach (var table in new[] { "notification_events", "findings", "captures", "devices" })
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"DELETE FROM {table} WHERE identity_key = $identity;";
+            Add(command, "$identity", identityKey);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        transaction.Commit();
     }
 
     public async Task<IReadOnlyList<DeviceStatus>> GetStatusesAsync(
@@ -89,7 +140,8 @@ public sealed class CaptureIndex(string databasePath)
                r.acquisition_outcome, r.power_on_hours, r.temperature_celsius,
                r.remaining_life_percent, r.nvme_available_spare_percent,
                r.reallocated_sectors, r.pending_sectors, r.nvme_media_errors,
-               f.severity, f.message
+               d.monitoring_state, d.last_seen_utc, d.last_attempt_utc,
+               d.monitoring_error, f.severity, f.message
         FROM devices d
         JOIN ranked r ON r.identity_key = d.identity_key AND r.row_number = 1
         LEFT JOIN findings f ON f.rowid = (
@@ -126,11 +178,100 @@ public sealed class CaptureIndex(string databasePath)
                 GetNullableInt64(reader, 11),
                 GetNullableInt64(reader, 12),
                 GetNullableInt64(reader, 13),
-                reader.IsDBNull(14) ? null : (FindingSeverity)reader.GetInt32(14),
-                GetNullableString(reader, 15)));
+                reader.GetString(14),
+                GetNullableDateTimeOffset(reader, 15),
+                GetNullableDateTimeOffset(reader, 16),
+                GetNullableString(reader, 17),
+                reader.IsDBNull(18) ? null : (FindingSeverity)reader.GetInt32(18),
+                GetNullableString(reader, 19)));
         }
 
         return statuses;
+    }
+
+    public async Task<int> UpdatePresenceAsync(
+        AcquisitionCycleResult cycle,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = CreateConnection(SqliteOpenMode.ReadWrite);
+        await connection.OpenAsync(cancellationToken);
+        await InitializeSchemaAsync(connection, cancellationToken);
+
+        var presentIdentities = cycle.Attempts
+            .Where(attempt => attempt.Status is
+                DeviceAcquisitionStatus.Captured or DeviceAcquisitionStatus.DuplicateRoute)
+            .Select(attempt => attempt.IdentityKey)
+            .Where(identity => !string.IsNullOrWhiteSpace(identity))
+            .Select(identity => identity!)
+            .ToHashSet(StringComparer.Ordinal);
+        var expectedIdentities = await ReadExpectedIdentitiesAsync(connection, cancellationToken);
+        var missingIdentities = expectedIdentities
+            .Where(identity => !presentIdentities.Contains(identity))
+            .ToArray();
+
+        using var transaction = connection.BeginTransaction();
+        await using (var missing = connection.CreateCommand())
+        {
+            missing.Transaction = transaction;
+            missing.CommandText = """
+                UPDATE devices
+                SET monitoring_state = 'Missing',
+                    last_attempt_utc = $attempt,
+                    monitoring_error = 'La unidad no apareció o no pudo identificarse en el último ciclo.';
+                """;
+            Add(missing, "$attempt", FormatTimestamp(cycle.CompletedAtUtc));
+            await missing.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var identity in presentIdentities)
+        {
+            await using var present = connection.CreateCommand();
+            present.Transaction = transaction;
+            present.CommandText = """
+                UPDATE devices
+                SET monitoring_state = 'Present',
+                    last_seen_utc = $seen,
+                    last_attempt_utc = $seen,
+                    monitoring_error = NULL
+                WHERE identity_key = $identity;
+                """;
+            Add(present, "$seen", FormatTimestamp(cycle.CompletedAtUtc));
+            Add(present, "$identity", identity);
+            await present.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var queued = 0;
+        foreach (var identity in missingIdentities)
+        {
+            await using var notification = connection.CreateCommand();
+            notification.Transaction = transaction;
+            notification.CommandText = """
+                INSERT OR IGNORE INTO notification_events (
+                    event_key, identity_key, model_name, capture_id, severity,
+                    title, message, recommendation, created_at_utc, delivered_at_utc)
+                SELECT $event_key, d.identity_key,
+                       COALESCE(d.model_name, 'Unidad sin nombre'),
+                       COALESCE((SELECT c.capture_id FROM captures c
+                                 WHERE c.identity_key = d.identity_key
+                                 ORDER BY c.captured_at_utc DESC, c.capture_id DESC LIMIT 1), ''),
+                       $severity,
+                       'Unidad interna no detectada',
+                       'La unidad no apareció o no pudo identificarse en el último ciclo de supervisión.',
+                       'Comprueba en Windows y en la BIOS/UEFI si la unidad sigue conectada y accesible.',
+                       $created,
+                       NULL
+                FROM devices d
+                WHERE d.identity_key = $identity;
+                """;
+            Add(notification, "$event_key", $"{identity}|missing|{cycle.CompletedAtUtc:O}");
+            Add(notification, "$identity", identity);
+            Add(notification, "$severity", (int)FindingSeverity.Warning);
+            Add(notification, "$created", FormatTimestamp(cycle.CompletedAtUtc));
+            queued += await notification.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        transaction.Commit();
+        return queued;
     }
 
     public async Task<IReadOnlyList<DeviceMeasurement>> GetMeasurementsAsync(
@@ -143,7 +284,10 @@ public sealed class CaptureIndex(string databasePath)
         const string sql = """
         SELECT capture_id, captured_at_utc, acquisition_outcome, smart_passed,
                power_on_hours, temperature_celsius, remaining_life_percent,
-               reallocated_sectors, pending_sectors, nvme_media_errors
+               nvme_available_spare_percent, nvme_unsafe_shutdowns,
+               nvme_error_log_entries, reallocated_sectors, pending_sectors,
+               offline_uncorrectable_sectors, reported_uncorrectable_errors,
+               nvme_media_errors, sata_crc_errors
         FROM captures
         WHERE identity_key = $identity_key
         ORDER BY captured_at_utc DESC, capture_id DESC;
@@ -163,13 +307,154 @@ public sealed class CaptureIndex(string databasePath)
                 GetNullableInt64(reader, 4),
                 GetNullableInt32(reader, 5),
                 GetNullableInt32(reader, 6),
-                GetNullableInt64(reader, 7),
+                GetNullableInt32(reader, 7),
                 GetNullableInt64(reader, 8),
-                GetNullableInt64(reader, 9)));
+                GetNullableInt64(reader, 9),
+                GetNullableInt64(reader, 10),
+                GetNullableInt64(reader, 11),
+                GetNullableInt64(reader, 12),
+                GetNullableInt64(reader, 13),
+                GetNullableInt64(reader, 14),
+                GetNullableInt64(reader, 15)));
         }
 
         return measurements;
     }
+
+    public async Task<IReadOnlyList<IndicatorChange>> GetIndicatorChangesAsync(
+        string identityKey,
+        CancellationToken cancellationToken = default)
+    {
+        var measurements = (await GetMeasurementsAsync(identityKey, cancellationToken))
+            .OrderBy(measurement => measurement.CapturedAtUtc)
+            .ToArray();
+        if (measurements.Length == 0)
+        {
+            return [];
+        }
+
+        var metrics = new IndicatorMetric[]
+        {
+            new("Sectores reasignados", string.Empty, FindingSeverity.Attention, true,
+                measurement => measurement.ReallocatedSectors),
+            new("Sectores pendientes", string.Empty, FindingSeverity.Warning, true,
+                measurement => measurement.PendingSectors),
+            new("Sectores irrecuperables", string.Empty, FindingSeverity.Warning, true,
+                measurement => measurement.OfflineUncorrectableSectors),
+            new("Errores no corregibles", string.Empty, FindingSeverity.Warning, true,
+                measurement => measurement.ReportedUncorrectableErrors),
+            new("Errores físicos NVMe", string.Empty, FindingSeverity.Warning, true,
+                measurement => measurement.NvmeMediaErrors),
+            new("Entradas del registro NVMe", string.Empty, FindingSeverity.Attention, true,
+                measurement => measurement.NvmeErrorLogEntries),
+            new("Errores CRC SATA", string.Empty, FindingSeverity.Attention, true,
+                measurement => measurement.SataCrcErrors),
+            new("Apagados inseguros NVMe", string.Empty, FindingSeverity.Information, true,
+                measurement => measurement.NvmeUnsafeShutdowns),
+            new("Vida restante", "%", FindingSeverity.Information, false,
+                measurement => measurement.RemainingLifePercent),
+            new("Reserva NVMe disponible", "%", FindingSeverity.Attention, false,
+                measurement => measurement.NvmeAvailableSparePercent),
+        };
+
+        var changes = new List<IndicatorChange>();
+        foreach (var metric in metrics)
+        {
+            AddIndicatorChanges(changes, measurements, metric);
+        }
+
+        return changes
+            .OrderByDescending(change => change.ChangedAtUtc)
+            .ThenByDescending(change => change.Severity)
+            .ThenBy(change => change.Metric)
+            .ToArray();
+    }
+
+    private static void AddIndicatorChanges(
+        ICollection<IndicatorChange> changes,
+        IReadOnlyList<DeviceMeasurement> measurements,
+        IndicatorMetric metric)
+    {
+        var known = measurements
+            .Select((measurement, index) => new
+            {
+                Measurement = measurement,
+                Index = index,
+                Value = metric.SelectValue(measurement),
+            })
+            .Where(item => item.Value is not null)
+            .ToArray();
+        if (known.Length == 0)
+        {
+            return;
+        }
+
+        if (metric.IsErrorCounter && known[0].Value > 0)
+        {
+            AddChange(changes, measurements, metric, known[0].Index, null, known[0].Value!.Value);
+        }
+
+        for (var index = 1; index < known.Length; index++)
+        {
+            var previous = known[index - 1].Value!.Value;
+            var current = known[index].Value!.Value;
+            var relevant = metric.IsErrorCounter ? current != previous : current < previous;
+            if (relevant)
+            {
+                AddChange(changes, measurements, metric, known[index].Index, previous, current);
+            }
+        }
+    }
+
+    private static void AddChange(
+        ICollection<IndicatorChange> changes,
+        IReadOnlyList<DeviceMeasurement> measurements,
+        IndicatorMetric metric,
+        int measurementIndex,
+        long? previous,
+        long current)
+    {
+        var changedAt = measurements[measurementIndex].CapturedAtUtc;
+        var stableMeasurements = 0;
+        var stableUntil = measurements[^1].CapturedAtUtc;
+        var isCurrent = true;
+        for (var index = measurementIndex + 1; index < measurements.Count; index++)
+        {
+            var value = metric.SelectValue(measurements[index]);
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (value.Value != current)
+            {
+                stableUntil = measurements[index].CapturedAtUtc;
+                isCurrent = false;
+                break;
+            }
+
+            stableMeasurements++;
+        }
+
+        changes.Add(new IndicatorChange(
+            metric.Name,
+            metric.Unit,
+            changedAt,
+            previous,
+            current,
+            previous is null ? null : current - previous.Value,
+            metric.Severity,
+            stableMeasurements,
+            stableUntil - changedAt,
+            isCurrent));
+    }
+
+    private sealed record IndicatorMetric(
+        string Name,
+        string Unit,
+        FindingSeverity Severity,
+        bool IsErrorCounter,
+        Func<DeviceMeasurement, long?> SelectValue);
 
     public async Task<int> QueueLatestNotificationsAsync(
         CancellationToken cancellationToken = default)
@@ -372,7 +657,11 @@ public sealed class CaptureIndex(string databasePath)
             protocol TEXT,
             capacity_bytes INTEGER,
             first_capture_utc TEXT NOT NULL,
-            latest_capture_utc TEXT NOT NULL
+            latest_capture_utc TEXT NOT NULL,
+            monitoring_state TEXT NOT NULL DEFAULT 'Unknown',
+            last_seen_utc TEXT,
+            last_attempt_utc TEXT,
+            monitoring_error TEXT
         );
         CREATE TABLE IF NOT EXISTS captures (
             identity_key TEXT NOT NULL,
@@ -430,10 +719,91 @@ public sealed class CaptureIndex(string databasePath)
         );
         CREATE INDEX IF NOT EXISTS ix_notification_events_pending
             ON notification_events(delivered_at_utc, severity DESC, created_at_utc);
-        PRAGMA user_version = 3;
+        PRAGMA user_version = 4;
         """;
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await EnsureColumnAsync(
+            connection, "devices", "monitoring_state", "TEXT NOT NULL DEFAULT 'Unknown'", cancellationToken);
+        await EnsureColumnAsync(
+            connection, "devices", "last_seen_utc", "TEXT", cancellationToken);
+        await EnsureColumnAsync(
+            connection, "devices", "last_attempt_utc", "TEXT", cancellationToken);
+        await EnsureColumnAsync(
+            connection, "devices", "monitoring_error", "TEXT", cancellationToken);
+    }
+
+    private static async Task EnsureColumnAsync(
+        SqliteConnection connection,
+        string table,
+        string column,
+        string definition,
+        CancellationToken cancellationToken)
+    {
+        await using var inspect = connection.CreateCommand();
+        inspect.CommandText = $"PRAGMA table_info({table});";
+        var exists = false;
+        await using (var reader = await inspect.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (reader.GetString(1).Equals(column, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+
+        if (exists)
+        {
+            return;
+        }
+
+        await using var alter = connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        await alter.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<HashSet<string>> ReadExpectedIdentitiesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT identity_key FROM devices WHERE monitoring_state <> 'Missing';";
+        var identities = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            identities.Add(reader.GetString(0));
+        }
+
+        return identities;
+    }
+
+    private static async Task RemoveDevicesOutsideCatalogAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        IReadOnlyList<string> identities,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (identities.Count == 0)
+        {
+            command.CommandText = "DELETE FROM devices;";
+        }
+        else
+        {
+            var parameters = identities.Select((_, index) => $"$identity{index}").ToArray();
+            command.CommandText = $"DELETE FROM devices WHERE identity_key NOT IN ({string.Join(", ", parameters)});";
+            for (var index = 0; index < identities.Count; index++)
+            {
+                Add(command, parameters[index], identities[index]);
+            }
+        }
+
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -668,4 +1038,9 @@ public sealed class CaptureIndex(string databasePath)
 
     private static bool? GetNullableBoolean(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal) != 0;
+
+    private static DateTimeOffset? GetNullableDateTimeOffset(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal)
+            ? null
+            : DateTimeOffset.Parse(reader.GetString(ordinal), CultureInfo.InvariantCulture);
 }

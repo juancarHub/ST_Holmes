@@ -23,4 +23,10 @@ public static class DeviceMonitoringPolicy
 
         return device.InfoName?.Contains("USB", StringComparison.OrdinalIgnoreCase) is true;
     }
+
+    public static bool IsExternal(SmartDeviceSnapshot snapshot) =>
+        IsExternal(new SmartctlDevice(
+            snapshot.DeviceName,
+            snapshot.DeviceType,
+            snapshot.Protocol));
 }

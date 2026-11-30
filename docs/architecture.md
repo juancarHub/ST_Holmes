@@ -17,6 +17,11 @@ improve without altering the original measurement.
    measurements into per-device histories.
 6. **Longitudinal comparison** orders two measurements and calculates raw
    deltas without assigning premature risk scores.
+7. **SQLite index** rebuilds queryable device state, measurements, findings,
+   presence and notification delivery from the evidence packages.
+8. **Investigation presentation** groups indicator changes into initial
+   observation, stable history, recent change, resumed degradation or observed
+   improvement without inventing precision absent from SMART.
 
 ## Stable identity
 
@@ -44,6 +49,9 @@ read-only operations, not arbitrary smartctl arguments.
 
 ## Persistence direction
 
-JSON evidence packages remain the source record. SQLite will later provide an
-index and queryable longitudinal store; it must not replace or mutate the raw
-evidence.
+JSON evidence packages remain the source record. SQLite is the queryable
+longitudinal index and notification queue; it does not replace or mutate the raw
+evidence. A user-requested per-device reset moves that device's packages outside
+the active capture tree into a recoverable archive, then removes its indexed
+history and delivered-notification records. The next service capture becomes a
+new baseline.

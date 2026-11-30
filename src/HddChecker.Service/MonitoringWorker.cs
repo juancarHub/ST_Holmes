@@ -84,7 +84,9 @@ public sealed class MonitoringWorker(
         var catalog = await CaptureCatalog.LoadAsync(capturesRoot, cancellationToken);
         var index = new CaptureIndex(databasePath);
         var summary = await index.SynchronizeAsync(catalog, cancellationToken);
-        var queuedNotifications = await index.QueueLatestNotificationsAsync(cancellationToken);
+        var presenceNotifications = await index.UpdatePresenceAsync(cycle, cancellationToken);
+        var queuedNotifications = presenceNotifications +
+                                  await index.QueueLatestNotificationsAsync(cancellationToken);
 
         logger.LogInformation(
             "Ciclo completado: {Captured} capturados, {Failed} fallidos, " +

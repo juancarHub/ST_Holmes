@@ -206,7 +206,7 @@ def cover(st):
             st["cover_sub"],
         ),
         Spacer(1, 61 * mm),
-        Paragraph("Version 1.0 - Windows 10/11 (64 bits)", st["cover_sub"]),
+        Paragraph("Version 1.1 - Windows 10/11 (64 bits)", st["cover_sub"]),
         Spacer(1, 8 * mm),
         Paragraph(
             "Software gratuito y de codigo abierto. Toda la informacion permanece en el equipo.",

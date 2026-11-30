@@ -20,7 +20,11 @@ Core capabilities:
 - normalize a small set of safe, comparable fields;
 - distinguish zero, unavailable data and acquisition failures;
 - explain current health and longitudinal changes;
+- document relevant changes with previous value, current value, delta and
+  later stability;
 - notify users with proportionate, persistent incidents;
+- retain stable antecedents without repeating their notification;
+- detect monitored internal units that disappear;
 - ignore transient USB storage during automatic supervision.
 
 ST_Holmes does not predict an exact failure date and is not a substitute for
@@ -51,6 +55,7 @@ dotnet run --project src/HddChecker.Cli -- history
 dotnet run --project src/HddChecker.Cli -- trend OM8PDP
 dotnet run --project src/HddChecker.Cli -- index
 dotnet run --project src/HddChecker.Cli -- status
+dotnet run --project src/HddChecker.Cli -- investigate <model-or-identity>
 dotnet run --project src/HddChecker.Cli -- collect
 ```
 
@@ -114,16 +119,19 @@ when it starts and then waits for the configured interval before the next one;
 cycles never overlap. Its `appsettings.json` controls the smartctl path, command
 timeout, interval in minutes and optional data root. By default, service evidence
 and the SQLite index live under `%ProgramData%\ST_Holmes`, separate from the
-source tree and with no USB-specific assumptions. Service installation and
-distribution packaging are deliberately deferred until this host has been
-validated interactively.
+source tree and with no USB-specific assumptions. The public installer
+registers the service and preserves this data during updates and uninstallation.
 
 `STHolmes.App` is the Windows desktop console. It reads the service's
 SQLite index without requiring physical-drive privileges and presents the
 current units, their explained current assessment and a per-device measurement
-timeline with selectable metric charts. A single measurement is explicitly treated as insufficient for a
-trend. Per-device incident history remains visible after its Windows notification
-has been delivered. It is single-instance: a
+timeline with selectable metric charts. Its investigation view separates a
+recent change, a stable antecedent and resumed degradation, including previous
+and current values, delta, elapsed time and later stability. A single measurement
+is explicitly treated as insufficient for a trend. Per-device incident history
+remains visible after its Windows notification has been delivered. A selected
+unit can start a new monitoring history; old captures are moved to a recoverable
+local archive instead of being destroyed. It is single-instance: a
 second launch activates the existing window instead of creating another one.
 During development, pass `--data-root <path>` to inspect an alternative local
 catalog; the installed application will use the service data under ProgramData.
@@ -144,9 +152,10 @@ panel and `/agent` starts the notification companion. Development packaging and
 installation instructions are documented in
 [Windows installation](docs/installation.md).
 
-`STHolmes.Simulator` creates an isolated synthetic two-capture history under
-the ignored `artifacts/` directory and queues one attention, warning or critical
-incident through the production analysis and persistence pipeline. It never
+`STHolmes.Simulator` creates an isolated synthetic history under the ignored
+`artifacts/` directory. It supports attention, warning, critical, stable-history
+and resumed-degradation scenarios through the production analysis and
+persistence pipeline. It never
 reads or modifies real monitoring data and is excluded from installation
 packages.
 

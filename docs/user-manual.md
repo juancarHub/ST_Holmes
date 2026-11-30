@@ -1,6 +1,6 @@
 # ST_Holmes - Manual de usuario
 
-**Version 1.0 - Windows 10/11 (64 bits)**
+**Version 1.1 - Windows 10/11 (64 bits)**
 
 ST_Holmes supervisa de forma preventiva las unidades internas del equipo. Lee
 la informacion SMART, conserva una cronologia local y explica los cambios que
@@ -61,6 +61,20 @@ unidad, el panel presenta:
 - una recomendacion proporcionada al estado;
 - la cronologia de mediciones y una grafica por metrica.
 
+La seccion **Investigacion de cambios** explica cada indicador relevante con:
+
+- la fecha en que cambio;
+- el valor anterior y el actual;
+- el incremento o descenso observado;
+- el cambio acumulado desde la primera medicion comparable;
+- el tiempo transcurrido desde el cambio anterior;
+- cuantas mediciones posteriores han permanecido estables;
+- una recomendacion acorde con la evolucion.
+
+Un **antecedente estable** sigue visible porque forma parte de la salud conocida
+de la unidad, pero no genera una ventana nueva en cada arranque. Si el indicador
+vuelve a empeorar, aparece como **degradacion reanudada** y se crea un aviso nuevo.
+
 **Actualizar** vuelve a leer la informacion ya guardada. No obliga al servicio a
 interrogar el hardware en ese momento. Una nueva fila aparecera cuando termine
 el siguiente ciclo de supervision.
@@ -98,7 +112,27 @@ ventanas. ST_Holmes vuelve a avisar cuando el indicador aumenta, cambia de
 gravedad o aparece una incidencia distinta; una medicion estable queda
 registrada en la cronologia sin repetir el aviso anterior.
 
-## 6. Unidades supervisadas
+Si una unidad interna que ya estaba supervisada deja de aparecer, ST_Holmes la
+marca como no detectada y genera un aviso por esa transicion. No vuelve a repetir
+el mismo aviso en cada ciclo; si la unidad reaparece y mas tarde vuelve a faltar,
+se registra una incidencia nueva.
+
+## 6. Reiniciar el seguimiento de una unidad
+
+El boton **Reiniciar seguimiento** comienza una cronologia nueva solamente para
+la unidad seleccionada. Antes de actuar, ST_Holmes muestra su modelo e identidad
+y solicita confirmacion.
+
+La operacion retira del catalogo activo su cronologia, incidencias y avisos. Las
+capturas anteriores no se destruyen: se trasladan a
+`%ProgramData%\ST_Holmes\archive`. La siguiente supervision vuelve a incorporar
+la unidad y se convierte en su nueva medicion inicial.
+
+El reinicio no modifica el hardware ni pone a cero los contadores SMART fisicos.
+Si el disco sigue declarando sectores reasignados, pendientes u otro indicador,
+ese valor continuara apareciendo como estado actual en la nueva cronologia.
+
+## 7. Unidades supervisadas
 
 La supervision automatica se centra en HDD, SSD SATA y NVMe internos conectados
 a las controladoras del equipo. Las unidades externas conectadas por USB se
@@ -109,12 +143,13 @@ Algunas controladoras pueden ocultar parte de SMART o no ser compatibles. En ese
 caso ST_Holmes conserva lo que haya podido adquirir, lo identifica como parcial
 y explica la limitacion sin convertirla automaticamente en una averia.
 
-## 7. Datos, privacidad y seguridad
+## 8. Datos, privacidad y seguridad
 
 Todos los datos permanecen en el equipo. ST_Holmes no necesita una cuenta, no
 envia telemetria y no sube capturas a Internet.
 
 - Historial y base de datos: `%ProgramData%\ST_Holmes`
+- Capturas archivadas tras un reinicio: `%ProgramData%\ST_Holmes\archive`
 - Estado de notificaciones por usuario: `%LocalAppData%\ST_Holmes`
 - Programa: `%ProgramFiles%\ST_Holmes`
 
@@ -122,7 +157,7 @@ Las consultas a SMART son de solo lectura. ST_Holmes no inicia pruebas SMART
 largas, no cambia la configuracion del dispositivo y no escribe datos en las
 unidades supervisadas.
 
-## 8. Actualizacion y desinstalacion
+## 9. Actualizacion y desinstalacion
 
 Para actualizar, ejecute el instalador de la nueva version. La instalacion se
 actualiza en el mismo lugar y conserva el historial.
@@ -132,7 +167,7 @@ busque ST_Holmes y elija **Desinstalar**. El historial de `%ProgramData%` se
 conserva para evitar la perdida accidental de evidencias. Puede eliminar esa
 carpeta manualmente mas adelante si esta seguro de que ya no la necesita.
 
-## 9. Solucion de problemas
+## 10. Solucion de problemas
 
 ### No aparece el icono
 
@@ -160,7 +195,7 @@ equivalencia con cero y tampoco una prueba de fallo.
 La version gratuita se distribuye sin certificado de firma de codigo. Descargue
 siempre desde la publicacion oficial y verifique el SHA-256 publicado.
 
-## 10. Buenas practicas
+## 11. Buenas practicas
 
 - Mantenga al menos una copia de seguridad desconectada o independiente.
 - Compruebe periodicamente que las copias se pueden restaurar.
@@ -168,7 +203,7 @@ siempre desde la publicacion oficial y verifique el SHA-256 publicado.
 - Ante un aviso rojo, reduzca el uso de la unidad y copie primero lo irremplazable.
 - Conserve este manual junto al instalador para futuras reinstalaciones.
 
-## 11. Alcance y soporte
+## 12. Alcance y soporte
 
 ST_Holmes es software gratuito y de codigo abierto. El repositorio contiene el
 codigo, las instrucciones de compilacion y el registro de incidencias del

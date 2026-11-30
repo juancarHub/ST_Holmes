@@ -28,6 +28,11 @@ public sealed record CaptureCatalog(
             try
             {
                 var package = await reader.ReadAsync(metadataPath, cancellationToken);
+                if (DeviceMonitoringPolicy.IsExternal(package.Snapshot))
+                {
+                    continue;
+                }
+
                 var identities = DeviceIdentity.GetCandidates(package.Snapshot);
                 loaded.Add((
                     Path.GetDirectoryName(Path.GetFullPath(metadataPath))!,
