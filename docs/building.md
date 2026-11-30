@@ -94,6 +94,6 @@ release so users can verify the download.
 
 Do not commit generated installers. Commit the source, installer definition,
 dependency manifest and distributable PDF manual. Create a version tag such as
-`v1.0.0`, create a GitHub Release from it, attach the installer and PDF manual,
+`v1.1.0`, create a GitHub Release from it, attach the installer and PDF manual,
 and publish the installer SHA-256 plus the unsigned-build notice. Keep the tag
 and `AppVersion` in `installer/ST_Holmes.iss` identical.
